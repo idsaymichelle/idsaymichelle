@@ -1,0 +1,96 @@
+mask.paste(ink.resize((BRACE_W, BRACE_H), Image.LANCZOS), ((W - BRACE_W) // 2, (H - BRACE_H) // 2))
+px = mask.load()
+def coverage(x, y):
+    total = 0
+    for dx in (-2, 0, 2):
+        for dy in (-4, -1, 1, 4):
+            i, j = int(x + dx), int(y + dy)
+            if 0 <= i < W and 0 <= j < H:
+                total += px[i, j]
+    return total / (12 * 255)
+def cursor(n):
+    t = 2 * math.pi * n / LOOP
+    t += 0.35 * math.sin(2 * t)
+    return (W / 2 + 230 * math.cos(t) + 45 * math.sin(2 * t),
+            H / 2 - 80 * math.sin(t) + 35 * math.sin(3 * t))
+def shock(n, x, y):
+    source, power = (x, y), 0
+    for click in CLICKS:
+        age = (n - click) % LOOP
+        if age < WAVE:
+            cx, cy = cursor(click)
+            d = math.hypot(x - cx, y - cy) or 1
+            power += (1 - age / WAVE) * math.exp(-(((d - 15 * age) / 14) ** 2))
+            hole = 52 * math.sin(math.pi * age / WAVE)
+            if d < hole:
+                source = None
+            elif d < 2 * hole:
+                k = 2 * (d - hole) / d
+                source = cx + (x - cx) * k, cy + (y - cy) * k
+    return source, power
+def frame(n, live=True):
+    t = 2 * math.pi * n / LOOP
+    trail = [(*cursor(n - i * 0.8), HEAD * (1 - i / TAIL) ** 0.8) for i in range(TAIL)]
+    (hx, hy), (bx, by) = cursor(n), cursor(n - 1)
+    vx, vy = hx - bx, hy - by
+    rows = []
+    for r in range(ROWS):
+        row = ""
+        for c in range(COLS):
+            x, y = (c + 0.5) * CW, (r + 0.5) * CH
+            rnd = random.Random(r * 1000 + c)
+            a, b, k = rnd.random(), rnd.random(), rnd.random()
+            sx, sy = x, y
+            near = age = power = 0
+            if live:
+                source, power = shock(n, x, y)
+                sx, sy = source or (-99, -99)
+                if source and source != (x, y):
+                    sx, sy = sx + (a - 0.5) * 44, sy + (b - 0.5) * 44
+                for i, (cx, cy, reach) in enumerate(trail):
+                    d = math.hypot(x - cx, y - cy)
+                    if 1 - d / reach > near:
+                        near, age, ox, oy = 1 - d / reach, i / TAIL, cx, cy
+                        pull = max(0, d - reach * 0.3) / 0.7 / max(d, 1)
+                if near and not pull:
+                    sx = sy = -99
+                elif near:
+                    sx = ox + (sx - ox) * pull - vx * 1.6 * near + (a - 0.5) * 26 * near
+                    sy = oy + (sy - oy) * pull - vy * 1.6 * near + (b - 0.5) * 26 * near
+            cov = coverage(sx, sy)
+            spark = random.Random(n % LOOP * 100000 + r * 1000 + c).random()
+            if near > 0.62 and spark < 0.9 - age:
+                row += "@#*+"[min(3, int(age * 4 + spark * 1.5))]
+            elif cov > 0.3:
+                wave = 0.5 + 0.5 * math.sin(2 * math.pi * y / 260 - 2 * t + x / 40)
+                v = cov * (0.35 + 0.5 * wave + 0.15 * k + 0.4 * near + 0.8 * power)
+                row += RAMP[min(len(RAMP) - 1, int(v * len(RAMP)))]
+            elif near and spark < near * 0.8 * (1 - age * 0.6):
+                row += "*+:."[min(3, int((1 - near) * 3 + age * 2))]
+            elif spark < power * 0.9 - 0.15:
+                row += ".:+*"[min(3, int(power * 4))]
+            else:
+                row += " "
+        rows.append(row)
+    return rows
+def is_clear(brace, r, c):
+    return not any(line[max(0, c - 1):c + 2].strip() for line in brace[max(0, r - 1):r + 2])
+def background(n, brace, ripple=True):
+    t = 2 * math.pi * n / LOOP
+    rows = []
+    for r in range(ROWS):
+        row = ""
+        for c in range(COLS):
+            x, y = (c + 0.5) * CW, (r + 0.5) * CH
+            v = math.sin((x + 40 * math.sin(y / 60 + t)) / 55 - 2 * t + 0.8 * math.sin(y / 40 + t))
+            v += math.sin(y / 38 + x / 90 + 2 * t) + math.sin((x - y) / 70 - 3 * t)
+            if ripple:
+                v += 4 * shock(n, x, y)[1]
+            row += " .:-=+"[max(0, min(5, int(v * 1.7 + 1.5)))] if is_clear(brace, r, c) else " "
+        rows.append(row)
+    return rows
+def volume(n):
+    t = 2 * math.pi * n / LOOP
+    turn = 0.8 * math.sin(t)
+    co, si = math.cos(turn), math.sin(turn)
+    rows = []
